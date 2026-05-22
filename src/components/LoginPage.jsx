@@ -12,14 +12,14 @@ export default function LoginPage({ onLogin }) {
       setError('');
       onLogin(true);
     } else {
-      setError('Invalid username or password. Please use admin / 1234.');
+      setError('Invalid username or password. ');
     }
   };
 
   return (
     <div className="min-h-screen flex items-center justify-center bg-gray-50 px-4">
       <div className="max-w-md w-full space-y-6 bg-white p-8 rounded-lg shadow-sm border border-gray-200">
-        
+
         {/* Hospital Branding */}
         <div className="flex flex-col items-center">
           <div className="bg-emerald-50 p-3 rounded-full text-emerald-600 mb-3 border border-emerald-100">
@@ -80,7 +80,7 @@ export default function LoginPage({ onLogin }) {
 
         <div className="text-center pt-2">
           <p className="text-xs text-gray-400">
-            For testing: <span className="font-mono text-gray-500 bg-gray-100 px-1 py-0.5 rounded">admin</span> / <span className="font-mono text-gray-500 bg-gray-100 px-1 py-0.5 rounded">1234</span>
+            For testing: <span className="font-mono text-gray-500 bg-gray-100 px-1 py-0.5 rounded">admin</span> / <span className="font-mono text-gray-500 bg-gray-100 px-1 py-0.5 rounded">----</span>
           </p>
         </div>
 
