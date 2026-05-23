@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Search, Receipt, CreditCard, Printer, FileText } from 'lucide-react';
+import { Search, Receipt, CreditCard, Printer } from 'lucide-react';
 
 export default function BillingSection({ patients }) {
   const [patientId, setPatientId] = useState('');
@@ -61,7 +61,7 @@ export default function BillingSection({ patients }) {
       {/* Header */}
       <div>
         <h2 className="text-xl font-bold text-gray-800">Billing Desk</h2>
-        <p className="text-sm text-gray-500">Query invoice breakdowns and verify settlement claims.</p>
+        <p className="text-sm text-gray-500 font-medium">Query invoice breakdowns and verify settlement claims.</p>
       </div>
 
       {/* Search Input Box */}
@@ -81,7 +81,7 @@ export default function BillingSection({ patients }) {
           <button
             type="submit"
             id="billing-search-btn"
-            className="bg-emerald-600 hover:bg-emerald-700 text-white font-medium px-5 py-2 rounded text-sm transition-colors duration-150"
+            className="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold px-5 py-2 rounded text-sm transition-colors duration-150"
           >
             Search
           </button>
@@ -136,7 +136,7 @@ export default function BillingSection({ patients }) {
             {/* Invoice Charges Breakdown */}
             <div className="space-y-3">
               <span className="text-xs font-bold text-gray-400 uppercase tracking-wider block">Detailed Ledger</span>
-              <div className="space-y-2 text-sm text-gray-600 border-b border-gray-100 pb-3">
+              <div className="space-y-2 text-sm text-gray-600 border-b border-gray-100 pb-3 font-medium">
                 {billDetails.icuCharges > 0 && (
                   <div className="flex justify-between">
                     <span>ICU Facility Care</span>
@@ -207,7 +207,7 @@ export default function BillingSection({ patients }) {
                 <button
                   type="button"
                   onClick={() => window.print()}
-                  className="inline-flex items-center gap-1 text-xs border border-gray-200 bg-white hover:bg-gray-50 text-gray-600 hover:text-gray-800 px-3 py-1.5 rounded transition-colors"
+                  className="inline-flex items-center gap-1 text-xs border border-gray-200 bg-white hover:bg-gray-50 text-gray-600 hover:text-gray-800 px-3 py-1.5 rounded transition-colors font-semibold"
                 >
                   <Printer className="h-4 w-4" />
                   Print invoice
