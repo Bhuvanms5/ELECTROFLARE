@@ -1,5 +1,5 @@
-import React, { useState, useEffect } from 'react';
-import { Truck, Activity, User, MapPin, AlertCircle, Heart, Thermometer, Gauge, Clock, X, Phone, ShieldAlert, Pill, FileText, Bell, Navigation } from 'lucide-react';
+import React, { useState, useEffect, useRef } from 'react';
+import { Truck, Activity, User, MapPin, AlertCircle, Heart, Thermometer, Gauge, Clock, X, Phone, ShieldAlert, Pill, FileText, Bell, Navigation, Volume2, VolumeX } from 'lucide-react';
 import { isFirebaseConfigured, rtdb } from '../firebase';
 import { updateAmbulanceInDb } from '../data/firebaseService';
 import { ref, onValue } from 'firebase/database';
@@ -17,8 +17,22 @@ export default function EmergencySection({
     heartRate: null,
     spo2: null,
     bloodPressure: null,
+    temperature: null,
     status: null
   });
+  const [mlPrediction, setMlPrediction] = useState(null);
+  const [mlPredictionLoading, setMlPredictionLoading] = useState(Boolean(rtdb));
+  const [mlPredictionError, setMlPredictionError] = useState(false);
+  const [voiceAlertsEnabled, setVoiceAlertsEnabled] = useState(false);
+  const predictionInitializedRef = useRef(false);
+  const previousPredictionRef = useRef(null);
+  const lastAlertKeyRef = useRef(null);
+  const voiceAlertsEnabledRef = useRef(false);
+  const speechAvailable = typeof window !== 'undefined' && 'speechSynthesis' in window && 'SpeechSynthesisUtterance' in window;
+
+  useEffect(() => {
+    voiceAlertsEnabledRef.current = voiceAlertsEnabled;
+  }, [voiceAlertsEnabled]);
 
   // Real-time Database listener directly for ambulances/AMB101 to bind Telemetry UI
   useEffect(() => {
@@ -31,6 +45,7 @@ export default function EmergencySection({
             heartRate: data.heartRate !== undefined ? data.heartRate : data.hr,
             spo2: data.spo2,
             bloodPressure: data.bloodPressure || data.bp,
+            temperature: data.temperatureC ?? null,
             status: data.status || data.emergencyStatus,
             active: data.active !== undefined ? data.active : (data.status !== null && data.status !== "NO FINGER" && data.status !== undefined)
           });
@@ -41,6 +56,80 @@ export default function EmergencySection({
       return unsub;
     }
   }, [rtdb]);
+
+  // Real-time Database listener for Raspberry Pi ML predictions for AMB101
+  useEffect(() => {
+    if (!rtdb) {
+      return undefined;
+    }
+
+    const predictionRef = ref(rtdb, 'predictions/AMB101');
+    const unsub = onValue(predictionRef, (snapshot) => {
+      setMlPrediction(snapshot.val());
+      setMlPredictionLoading(false);
+      setMlPredictionError(false);
+    }, (err) => {
+      console.error("EmergencySection: ML prediction listener error:", err);
+      setMlPredictionLoading(false);
+      setMlPredictionError(true);
+    });
+
+    return unsub;
+  }, []);
+
+  // Speak only newly received predictive alerts, never the initial Firebase snapshot.
+  useEffect(() => {
+    if (!mlPrediction) return;
+
+    const previousPrediction = previousPredictionRef.current;
+    const alertKey = `${mlPrediction.message || ''}|${mlPrediction.alertVital || ''}`;
+
+    if (!predictionInitializedRef.current) {
+      predictionInitializedRef.current = true;
+      previousPredictionRef.current = mlPrediction;
+      lastAlertKeyRef.current = mlPrediction.alert === true ? alertKey : null;
+      return;
+    }
+
+    previousPredictionRef.current = mlPrediction;
+
+    if (mlPrediction.alert !== true) {
+      lastAlertKeyRef.current = null;
+      return;
+    }
+
+    const isNewAlert = previousPrediction?.alert !== true || lastAlertKeyRef.current !== alertKey;
+    if (!isNewAlert) return;
+
+    lastAlertKeyRef.current = alertKey;
+    if (!voiceAlertsEnabledRef.current || !speechAvailable) return;
+
+    try {
+      window.speechSynthesis.cancel();
+      const announcement = `AMBULINK predictive alert. ${mlPrediction.message || 'New prediction requires attention.'}`;
+      const utterance = new SpeechSynthesisUtterance(announcement);
+      const englishVoice = window.speechSynthesis.getVoices().find((voice) => voice.lang.toLowerCase().startsWith('en'));
+      if (englishVoice) utterance.voice = englishVoice;
+      utterance.lang = englishVoice?.lang || 'en-US';
+      utterance.rate = 0.9;
+      utterance.onend = null;
+      utterance.onerror = (error) => console.warn('EmergencySection: speech alert failed:', error);
+      window.speechSynthesis.speak(utterance);
+    } catch (error) {
+      console.warn('EmergencySection: speech synthesis unavailable:', error);
+    }
+  }, [mlPrediction, speechAvailable]);
+
+  // Stop queued speech when voice alerts are disabled or this section unmounts.
+  useEffect(() => {
+    if (!voiceAlertsEnabled && speechAvailable) {
+      window.speechSynthesis.cancel();
+    }
+
+    return () => {
+      if (speechAvailable) window.speechSynthesis.cancel();
+    };
+  }, [voiceAlertsEnabled, speechAvailable]);
 
   const [routeProgress, setRouteProgress] = useState(0);
 
@@ -60,16 +149,26 @@ export default function EmergencySection({
   }, [selectedAmbulance]);
 
   // Vitals safety monitor check
-  const isVitalsCritical = (amb) => {
-    if (!amb || !amb.isActive) return false;
-    if (amb.status === 'CRITICAL') return true;
-    const cleanTemp = parseFloat((amb.temp || '').replace('°F', '')) || 98.6;
-    return (
-      amb.spo2 < 90 ||
-      amb.hr > 120 ||
-      cleanTemp > 102
-    );
-  };
+  
+const isVitalsCritical = (amb) => {
+  if (!amb || !amb.isActive) return false;
+  if (amb.status === 'CRITICAL') return true;
+
+  const rawTemp = amb.temp;
+  const cleanTemp =
+    typeof rawTemp === 'number'
+      ? rawTemp
+      : typeof rawTemp === 'string'
+        ? parseFloat(rawTemp.replace('°F', '').trim())
+        : NaN;
+
+  return (
+    amb.spo2 < 90 ||
+    amb.hr > 120 ||
+    (Number.isFinite(cleanTemp) && cleanTemp > 102)
+  );
+};
+
 
   // Check and trigger alerts automatically on vitals change
   useEffect(() => {
@@ -246,7 +345,9 @@ export default function EmergencySection({
               isActive: finalIsActive,
               spo2: finalSpo2,
               hr: finalHr,
-              temp: isAmb1Target ? '98.6°F' : amb.temp,
+              temp: isAmb1Target && rtdbVitals.temperature !== null
+              ? `${(Number(rtdbVitals.temperature) * 9 / 5 + 32).toFixed(1)}°F`
+              : amb.temp,
               status: finalStatus
             });
 
@@ -363,6 +464,58 @@ export default function EmergencySection({
                     <span>SPO2: {finalSpo2}%</span>
                   </div>
                 )}
+
+                {isAmb1Target && (
+                  <div className={`mt-4 p-3 rounded border text-xs ${
+                    mlPrediction?.alert === true
+                      ? 'bg-red-50 border-red-200 text-red-900'
+                      : 'bg-white/70 border-gray-200 text-gray-700'
+                  }`}>
+                    <div className="flex items-center justify-between gap-2 mb-2">
+                      <span className="text-[9px] font-bold uppercase tracking-wider">ML Prediction</span>
+                      <div className="flex items-center gap-2">
+                        {mlPrediction?.alert === true && (
+                          <span className="text-[9px] font-black tracking-wider text-red-700">PREDICTIVE ALERT</span>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setVoiceAlertsEnabled((enabled) => !enabled)}
+                          disabled={!speechAvailable}
+                          aria-pressed={voiceAlertsEnabled}
+                          aria-label={speechAvailable ? `${voiceAlertsEnabled ? 'Disable' : 'Enable'} spoken predictive alerts` : 'Spoken predictive alerts unavailable'}
+                          title={speechAvailable ? 'Toggle spoken predictive alerts' : 'Spoken predictive alerts unavailable in this browser'}
+                          className={`inline-flex items-center gap-1 rounded border px-1.5 py-1 text-[9px] font-bold transition-colors ${
+                            !speechAvailable
+                              ? 'cursor-not-allowed border-gray-200 text-gray-300'
+                              : voiceAlertsEnabled
+                                ? 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+                                : 'border-gray-200 bg-white text-gray-500 hover:bg-gray-50'
+                          }`}
+                        >
+                          {voiceAlertsEnabled ? <Volume2 className="h-3 w-3" /> : <VolumeX className="h-3 w-3" />}
+                          {speechAvailable ? `Voice ${voiceAlertsEnabled ? 'on' : 'off'}` : 'Voice unavailable'}
+                        </button>
+                      </div>
+                    </div>
+                    {mlPredictionLoading ? (
+                      <p className="text-[11px] text-gray-400">Loading prediction...</p>
+                    ) : mlPredictionError || !mlPrediction ? (
+                      <p className="text-[11px] text-gray-400">Prediction unavailable</p>
+                    ) : (
+                      <div className="space-y-1.5">
+                        <p className={`font-semibold ${mlPrediction.alert === true ? 'text-red-800' : 'text-gray-700'}`}>
+                          {mlPrediction.alert === true ? 'Predictive alert detected' : 'No predictive alert'}
+                        </p>
+                        {mlPrediction.message && <p className="text-[11px] leading-relaxed">{mlPrediction.message}</p>}
+                        <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-[10px] text-gray-500">
+                          {mlPrediction.alertVital && <span>Affected vital: <strong>{mlPrediction.alertVital}</strong></span>}
+                          {mlPrediction.horizonSeconds !== undefined && <span>Forecast: <strong>{mlPrediction.horizonSeconds}s</strong></span>}
+                          {mlPrediction.patientId && <span>Patient ID: <strong>{mlPrediction.patientId}</strong></span>}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             );
           })}
@@ -456,15 +609,36 @@ export default function EmergencySection({
                     </span>
                   </div>
 
-                  <div className="bg-white p-3.5 rounded border border-gray-200 text-center space-y-1">
-                    <div className="flex justify-center text-amber-600">
-                      <Thermometer className="h-5 w-5" />
-                    </div>
-                    <span className="text-[9px] text-gray-400 font-bold uppercase tracking-wider block">Temperature</span>
-                    <span className={`text-lg font-black font-mono ${(isAmb1 ? 98.6 : parseFloat(currentSelected.temp)) > 102 ? 'text-red-600 animate-pulse' : 'text-gray-800'}`}>
-                      {isAmb1 ? '98.6°F' : currentSelected.temp}
-                    </span>
-                  </div>
+                  
+<div className="bg-white p-3.5 rounded border border-gray-200 text-center space-y-1">
+  <div className="flex justify-center text-amber-600">
+    <Thermometer className="h-5 w-5" />
+  </div>
+
+  <span className="text-[9px] text-gray-400 font-bold uppercase tracking-wider block">
+    Temperature
+  </span>
+
+  <span
+    className={`text-lg font-black font-mono ${
+      isAmb1 &&
+      rtdbVitals.temperature !== null &&
+      Number.isFinite(Number(rtdbVitals.temperature)) &&
+      (Number(rtdbVitals.temperature) * 9 / 5 + 32) > 102
+        ? 'text-red-600 animate-pulse'
+        : 'text-gray-800'
+    }`}
+  >
+    {isAmb1 &&
+    rtdbVitals.temperature !== null &&
+    Number.isFinite(Number(rtdbVitals.temperature))
+      ? `${(Number(rtdbVitals.temperature) * 9 / 5 + 32).toFixed(1)}°F`
+      : isAmb1
+        ? 'Waiting...'
+        : currentSelected.temp}
+  </span>
+</div>
+
 
                   <div className="bg-white p-3.5 rounded border border-gray-200 text-center space-y-1">
                     <div className="flex justify-center text-red-600">
